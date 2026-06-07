@@ -467,11 +467,16 @@ document.getElementById("fileImport").addEventListener("change",e=>{
 
 /* ---------- sincronização Supabase (ao vivo) ---------- */
 let sb=null, myId=uid(), pushTimer=null, suppressPush=false, pendingRemote=null;
+// booted: trava qualquer push até a 1ª busca remota terminar.
+// Sem isso, um navegador com cache antigo (localStorage) empurra o estado
+// velho por cima do servidor na hora do load (race) e apaga abas dos outros.
+let booted=false;
 function connected(){ return !!(SUPABASE_URL && SUPABASE_ANON_KEY && window.supabase); }
 function setConn(txt,color){ const c=document.getElementById("conn"); if(c){ c.textContent="● "+txt; c.style.color=color; } }
 
 function schedulePush(){
   if(!connected() || suppressPush) return;
+  if(!booted) return;                       // não publica antes de sincronizar com o servidor
   clearTimeout(pushTimer);
   pushTimer=setTimeout(pushState, 400);
 }
@@ -491,16 +496,16 @@ function applyRemote(data){
 document.addEventListener("blur",()=>{ if(pendingRemote){ const d=pendingRemote; pendingRemote=null; applyRemote(d); } }, true);
 
 async function initSupabase(){
-  if(!(SUPABASE_URL && SUPABASE_ANON_KEY)){ setConn("local","#9b9b9b"); return; }
-  if(!window.supabase){ setConn("local (lib offline)","#9b9b9b"); return; }
+  if(!(SUPABASE_URL && SUPABASE_ANON_KEY)){ booted=true; setConn("local","#9b9b9b"); return; }
+  if(!window.supabase){ booted=true; setConn("local (lib offline)","#9b9b9b"); return; }
   setConn("conectando…","#f5c518");
   try{
     sb=window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
     const { data, error } = await sb.from("board_state").select("data").eq("id",ROOM).maybeSingle();
     if(error) throw error;
-    if(data && data.data){ suppressPush=true; state=data.data; render(); suppressPush=false; }
-    else { await pushState(); }   // primeira vez: cria a linha com o estado atual
-  }catch(e){ console.warn("conexão falhou", e); setConn("erro de conexão","#e3392f"); return; }
+    if(data && data.data){ suppressPush=true; state=data.data; render(); suppressPush=false; booted=true; }
+    else { booted=true; await pushState(); }   // primeira vez: cria a linha com o estado atual
+  }catch(e){ booted=true; console.warn("conexão falhou", e); setConn("erro de conexão","#e3392f"); return; }
 
   sb.channel("board_"+ROOM)
     .on("postgres_changes",
